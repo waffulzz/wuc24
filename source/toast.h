@@ -13,8 +13,12 @@ namespace toast {
 bool Init();
 void Shutdown();
 
-// True when notifications will actually appear on screen.
+// True when NotificationModule is initialized.
 bool Available();
+
+// Enable and disable notifications.
+void SetEnabled(bool enabled);
+bool Enabled();
 
 // A toast that stays up and can be re-worded while work proceeds.
 class Progress {

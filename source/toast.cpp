@@ -9,6 +9,7 @@ namespace toast {
 namespace {
 
 bool s_available = false;
+bool s_enabled   = true;
 
 // Muted colours so a background job does not look like an error.
 constexpr NMColor kText       = {255, 255, 255, 255};
@@ -41,8 +42,16 @@ bool Available() {
     return s_available;
 }
 
+void SetEnabled(bool enabled) {
+    s_enabled = enabled;
+}
+
+bool Enabled() {
+    return s_enabled;
+}
+
 Progress::Progress(const std::string &text) {
-    if (!s_available) {
+    if (!Available() || !Enabled()) {
         LOG("%s", text.c_str());
         return;
     }
@@ -68,13 +77,13 @@ Progress::~Progress() {
 
 void Progress::Update(const std::string &text) {
     LOG("%s", text.c_str());
-    if (!m_active || m_finished) return;
+    if (!m_active || m_finished || !Enabled()) return;
     NotificationModule_UpdateDynamicNotificationText(m_handle, text.c_str());
 }
 
 void Progress::Finish(const std::string &text, bool error) {
     LOG("%s", text.c_str());
-    if (!m_active || m_finished) return;
+    if (!m_active || m_finished || !Enabled()) return;
 
     NotificationModule_UpdateDynamicNotificationText(m_handle, text.c_str());
     NotificationModule_UpdateDynamicNotificationBackgroundColor(m_handle,
@@ -89,12 +98,12 @@ void Progress::Finish(const std::string &text, bool error) {
 
 void Info(const std::string &text) {
     LOG("%s", text.c_str());
-    if (s_available) NotificationModule_AddInfoNotification(text.c_str());
+    if (Available() && Enabled()) NotificationModule_AddInfoNotification(text.c_str());
 }
 
 void Error(const std::string &text) {
     LOG("%s", text.c_str());
-    if (s_available) NotificationModule_AddErrorNotification(text.c_str());
+    if (Available() && Enabled()) NotificationModule_AddErrorNotification(text.c_str());
 }
 
 }  // namespace toast
