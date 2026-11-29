@@ -1100,6 +1100,9 @@ static bool s_autorun = true;
 // Whether to hand queued mail to the server, and to pull down waiting mail.
 static bool s_autoMail = true;
 
+// Show notifications for the job.
+static bool s_notifications = true;
+
 // When the job last finished, as a Unix timestamp, kept in plugin storage.
 //
 // A plugin is reloaded for every title, so nothing in memory survives to tell a
@@ -1211,7 +1214,11 @@ static void OnAutoMailToggled(ConfigItemBoolean * /*item*/, bool newValue) {
     WUPSStorageAPI::Store("automail", s_autoMail);
 }
 
-
+static void OnNotificationsToggled(ConfigItemBoolean * /*item*/, bool newValue) {
+    s_notifications = newValue;
+    toast::SetEnabled(newValue);
+    WUPSStorageAPI::Store("notifications", s_notifications);
+}
 
 
 
@@ -1287,6 +1294,9 @@ static WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHa
     WUPSConfigItemBoolean_AddToCategory(
         root, "run_now", "Update now", false, false, &OnRunNowToggled);
     WUPSConfigItemBoolean_AddToCategory(
+        root, "notifications", "On-screen notifications", true, s_notifications,
+        &OnNotificationsToggled);
+    WUPSConfigItemBoolean_AddToCategory(
         root, "restore", "Restore from SD backups", false, false, &OnRestoreToggled);
 
     // Which channels to bother with. News is singled out because it dominates
@@ -1335,6 +1345,10 @@ INITIALIZE_PLUGIN() {
 
     WUPSStorageAPI::GetOrStoreDefault("autorun", s_autorun, true);
     WUPSStorageAPI::GetOrStoreDefault("automail", s_autoMail, true);
+    
+    WUPSStorageAPI::GetOrStoreDefault("notifications", s_notifications, true);
+    toast::SetEnabled(s_notifications);
+
     WUPSStorageAPI::GetOrStoreDefault("last_run", s_lastRun, static_cast<int64_t>(0));
     for (auto &c : s_channels) {
         WUPSStorageAPI::GetOrStoreDefault(c.key, c.enabled, true);
