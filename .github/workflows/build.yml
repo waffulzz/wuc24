@@ -21,29 +21,40 @@ jobs:
 
       - name: AES (FIPS-197 and SP 800-38A vectors)
         run: |
-          g++ -std=gnu++20 -fsanitize=address,undefined -I source \
-              -o /tmp/aes_test tools/aes_test.cpp source/aes.cpp
+          g++ -std=gnu++20 -fsanitize=address,undefined -I aroma/source \
+              -o /tmp/aes_test tools/aes_test.cpp aroma/source/aes.cpp
           /tmp/aes_test
 
       - name: DNS
         run: |
-          g++ -std=gnu++20 -fsanitize=address,undefined -I source \
-              -o /tmp/dns_test tools/dns_test.cpp source/dns.cpp
+          g++ -std=gnu++20 -fsanitize=address,undefined -I aroma/source \
+              -o /tmp/dns_test tools/dns_test.cpp aroma/source/dns.cpp
           /tmp/dns_test
 
       - name: Mail message building and parsing
         run: |
-          g++ -std=gnu++20 -fsanitize=address,undefined -I source \
-              -o /tmp/mail_test tools/mail_test.cpp source/mailmsg.cpp
+          g++ -std=gnu++20 -fsanitize=address,undefined -I aroma/source \
+              -o /tmp/mail_test tools/mail_test.cpp aroma/source/mailmsg.cpp
           /tmp/mail_test
+
+      - name: Standby file exchange
+        run: |
+          gcc -std=c11 -fsanitize=address,undefined -c -o /tmp/standby_dns.o \
+              standby/source/dns.c
+          gcc -std=c11 -fsanitize=address,undefined -c -o /tmp/standby_seen.o \
+              standby/shared/seen.c
+          g++ -std=gnu++20 -fsanitize=address,undefined -I aroma/source -I standby/shared \
+              -o /tmp/standby_test tools/standby_test.cpp aroma/source/standby.cpp \
+              /tmp/standby_dns.o /tmp/standby_seen.o
+          /tmp/standby_test
 
       # Needs a VFF image and a raw download to run against, which are console
       # dumps and are not in the repository. Compiling it still catches the
       # breakage a change to vff.cpp would cause.
       - name: VFF (compile only)
         run: |
-          g++ -std=gnu++20 -I source -I third_party/fatfs \
-              -o /tmp/vff_test tools/vff_test.cpp source/vff.cpp \
+          g++ -std=gnu++20 -I aroma/source -I third_party/fatfs \
+              -o /tmp/vff_test tools/vff_test.cpp aroma/source/vff.cpp \
               third_party/fatfs/ff.c third_party/fatfs/ffunicode.c
 
   build:
@@ -106,7 +117,8 @@ jobs:
           download list the console already has, it does not create one.
 
           It writes to the vWii NAND. Every container is backed up to SD first,
-          and **Restore from SD backups** in the plugin settings puts them back.
+          and **Diagnostics → Restore from SD backups** in the plugin settings puts
+          them back.
           EOF
 
       - name: Publish

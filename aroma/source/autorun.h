@@ -23,4 +23,8 @@ bool Stop(const char *reason, int timeout_ms);
 
 bool Running();
 
+// For the start of an application. A job that never stopped died with the last
+// one, and would otherwise count as running until a reboot.
+void ForgetDeadJob();
+
 }  // namespace autorun

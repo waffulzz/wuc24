@@ -1,0 +1,76 @@
+diff --git a/Source/Core/Core/IOS/Network/KD/NetKDRequest.cpp b/Source/Core/Core/IOS/Network/KD/NetKDRequest.cpp
+index b6525f9f4d..045de961d9 100644
+--- a/Source/Core/Core/IOS/Network/KD/NetKDRequest.cpp
++++ b/Source/Core/Core/IOS/Network/KD/NetKDRequest.cpp
+@@ -5,6 +5,8 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <cstdlib>
++#include <fstream>
+ #include <string>
+ #include <string_view>
+ #include <utility>
+@@ -210,6 +212,62 @@ void NetKDRequestDevice::Update()
+ 
+ void NetKDRequestDevice::SchedulerTimer()
+ {
++  // Test-only, opt in on the host. In this mode dispatch only explicitly
++  // requested entries so periodic jobs cannot race the reference capture.
++  if (const char* force_file = std::getenv("WUC24_DOLPHIN_FORCE_FILE"); force_file && *force_file)
++  {
++    const std::string path(force_file);
++    do
++    {
++      std::ifstream request(path);
++      if (!request.is_open())
++        continue;
++
++      unsigned index{};
++      std::string extra;
++      const bool valid = (request >> index) && !(request >> extra) &&
++                         index < NWC24::NWC24Dl::MAX_ENTRIES;
++      request.close();
++      if (!File::Delete(path))
++        continue;
++      if (!valid)
++      {
++        ERROR_LOG_FMT(IOS_WC24, "Forced download requires one valid download-list index");
++        continue;
++      }
++
++      m_scheduler_work_queue.Push([this, index = static_cast<u16>(index)] {
++        if (m_dl_list.IsDisabled() || !m_dl_list.ReadDlList() || !m_dl_list.DoesEntryExist(index))
++        {
++          ERROR_LOG_FMT(IOS_WC24, "Forced download {}: download-list entry unavailable", index);
++          return;
++        }
++        std::optional<u8> subtask_id;
++        if (m_dl_list.HasSubtask(index))
++        {
++          const auto result = DetermineSubtask(index, &subtask_id);
++          if (result != NWC24::WC24_OK)
++          {
++            ERROR_LOG_FMT(IOS_WC24, "Forced download {}: no eligible subtask ({})", index,
++                          static_cast<int>(result));
++            return;
++          }
++        }
++        bool is_mail = false;
++        const auto downloaded = KDDownload(index, subtask_id, &is_mail);
++        INFO_LOG_FMT(IOS_WC24, "Forced download {}: result {}, is_mail {}", index,
++                     static_cast<int>(downloaded), is_mail);
++        if (downloaded == NWC24::WC24_OK && is_mail)
++        {
++          const auto saved = KDSaveMail();
++          INFO_LOG_FMT(IOS_WC24, "Forced download {}: save mail result {}", index,
++                       static_cast<int>(saved));
++        }
++      });
++    } while (!m_shutdown_event.WaitFor(std::chrono::milliseconds{200}));
++    return;
++  }
++
+   u32 mail_time_state = 0;
+   u32 download_time_state = 0;
+   Common::SetCurrentThreadName("KD Scheduler Timer");

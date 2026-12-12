@@ -33,6 +33,9 @@ namespace guard {
 void RequestStop(const char *reason);
 const char *StopReason();
 void ClearStop();
+
+// Forgets a critical section whose thread died with its application.
+void ForgetCriticalSections();
 bool StopRequested();
 
 // Marks a NAND write as being in progress. Exit handlers wait for this to clear

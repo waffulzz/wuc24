@@ -3,8 +3,8 @@
 // Runs the real VFF code on a host, so containers dumped off a console can be
 // inspected without a build/copy/reboot cycle.
 //
-//   g++ -std=gnu++20 -I source -I third_party/fatfs -o /tmp/vff_ls \
-//       tools/vff_ls.cpp source/vff.cpp third_party/fatfs/ff.c \
+//   g++ -std=gnu++20 -I aroma/source -I third_party/fatfs -o /tmp/vff_ls \
+//       tools/vff_ls.cpp aroma/source/vff.cpp third_party/fatfs/ff.c \
 //       third_party/fatfs/ffsystem.c third_party/fatfs/ffunicode.c
 //
 //   /tmp/vff_ls <image>                  list everything

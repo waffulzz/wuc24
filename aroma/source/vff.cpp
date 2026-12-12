@@ -305,12 +305,17 @@ bool Image::ReadFile(const char *name, std::vector<uint8_t> &out) {
     return true;
 }
 
-bool Image::WriteFile(const char *name, const void *data, uint32_t size) {
+bool Image::WriteFile(const char *name, const void *data, uint32_t size, bool in_place) {
     if (!m_mounted) return false;
 
     FIL fp{};
-    if (f_open(&fp, name, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) {
+    if (f_open(&fp, name, (in_place ? FA_OPEN_EXISTING : FA_CREATE_ALWAYS) | FA_WRITE) != FR_OK) {
         LOG("vff: cannot open '%s' for writing", name);
+        return false;
+    }
+    if (in_place && f_size(&fp) != size) {
+        LOG("vff: cannot replace '%s' in place, size differs", name);
+        f_close(&fp);
         return false;
     }
 

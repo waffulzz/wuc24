@@ -53,7 +53,8 @@ public:
 
     // Create/overwrite a file in the container. The volume is fixed-size, so
     // this fails (leaving the buffer untouched) if there isn't room.
-    bool WriteFile(const char *name, const void *data, uint32_t size);
+    // Use in_place to require an existing file of the same size.
+    bool WriteFile(const char *name, const void *data, uint32_t size, bool in_place = false);
 
     // Remove a file from the container. Succeeds if it was already absent.
     bool DeleteFile(const char *name);

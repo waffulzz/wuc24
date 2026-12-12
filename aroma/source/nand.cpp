@@ -11,7 +11,69 @@ namespace {
 constexpr char kVirtName[]   = "slccmpt";
 constexpr char kDevPath[]    = "/dev/slccmpt01";
 constexpr char kMountPath[]  = "/vol/storage_slccmpt01";
+
+size_t ReadEcoSettingsFile(FSAClientHandle client, const char *path, void *buffer,
+                           uint32_t capacity) {
+    FSAFileHandle file = 0;
+    const FSError opened = FSAOpenFileEx(client, path, "r", static_cast<FSMode>(0),
+                                          FS_OPEN_FLAG_NONE, 0, &file);
+    if (opened != FS_ERROR_OK) {
+        LOG("Eco settings: open %s failed: %s", path, FSAGetStatusStr(opened));
+        return 0;
+    }
+
+    FSAStat stat{};
+    size_t size = 0;
+    if (FSAGetStatFile(client, file, &stat) == FS_ERROR_OK &&
+        stat.size > 0 && stat.size <= capacity) {
+        const int read = FSAReadFile(client, buffer, 1, stat.size, file, 0);
+        if (read > 0 && static_cast<uint32_t>(read) == stat.size) {
+            size = stat.size;
+        }
+    }
+    FSACloseFile(client, file);
+    LOG("Eco settings: read %zu bytes from %s", size, path);
+    return size;
+}
 }  // namespace
+
+size_t ReadCafeEcoSettings(void *buffer, uint32_t capacity) {
+    if (Mocha_InitLibrary() != MOCHA_RESULT_SUCCESS) {
+        LOG("Eco settings: Mocha_InitLibrary failed");
+        return 0;
+    }
+
+    size_t size = 0;
+    if (FSAInit() == FS_ERROR_OK) {
+        const FSAClientHandle client = FSAAddClient(nullptr);
+        if (client > 0) {
+            if (Mocha_UnlockFSClientEx(client) == MOCHA_RESULT_SUCCESS) {
+                size = ReadEcoSettingsFile(client, "/vol/storage_slc01/sys/config/eco.xml",
+                                           buffer, capacity);
+                if (size == 0) {
+                    // Keep the temporary mount local to this FSA client.
+                    constexpr char kEcoMount[] = "/vol/wuc24_eco_slc";
+                    const FSError mounted = FSAMount(client, "/dev/slc01", kEcoMount,
+                                                       FSA_MOUNT_FLAG_LOCAL_MOUNT, nullptr, 0);
+                    if (mounted == FS_ERROR_OK) {
+                        size = ReadEcoSettingsFile(client, "/vol/wuc24_eco_slc/sys/config/eco.xml",
+                                                   buffer, capacity);
+                        const FSError unmounted =
+                            FSAUnmount(client, kEcoMount, FSA_UNMOUNT_FLAG_NONE);
+                        if (unmounted != FS_ERROR_OK) {
+                            LOG("Eco settings: unmount failed: %s", FSAGetStatusStr(unmounted));
+                        }
+                    } else {
+                        LOG("Eco settings: SLC mount failed: %s", FSAGetStatusStr(mounted));
+                    }
+                }
+            }
+            FSADelClient(client);
+        }
+    }
+    Mocha_DeInitLibrary();
+    return size;
+}
 
 VwiiNand::VwiiNand() {
     if (Mocha_InitLibrary() != MOCHA_RESULT_SUCCESS) {
@@ -58,6 +120,7 @@ VwiiNand::~VwiiNand() {
     if (m_mochaInit) {
         Mocha_DeInitLibrary();
     }
+    LOG("vWii NAND released");
 }
 
 std::string VwiiNand::FullPath(const char *vwii_path) const {

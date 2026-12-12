@@ -1,4 +1,5 @@
 /build/
+/build-aroma/
 *.elf
 *.wps
 *.map
@@ -19,3 +20,9 @@ wii_message_board.html
 
 __pycache__/
 *.pyc
+
+# Stroopwafel plugin build output
+/standby/*.ipx
+
+# Local console address and development machine details
+/TESTING.md

@@ -5,8 +5,9 @@
 // the bytes it claims to -- the same check that decoded the format from a real
 // console entry in the first place.
 //
-//   g++ -std=gnu++20 -fsanitize=address,undefined -I source -o /tmp/mail_test \
-//       tools/mail_test.cpp source/mailmsg.cpp && /tmp/mail_test
+//   g++ -std=gnu++20 -fsanitize=address,undefined -I aroma/source -o /tmp/mail_test \
+//       tools/mail_test.cpp aroma/source/mailmsg.cpp && /tmp/mail_test
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -35,6 +36,124 @@ std::string Resolve(const std::string &text, uint32_t packed) {
 }
 
 }  // namespace
+
+// A channel message shaped like the Check Mii Out Channel's: addressed to an
+// app, with a binary body and one attachment.
+static void TestChannelEntry() {
+    const std::string text =
+        "Date: Sat, 05 Dec 2026 03:00:04 UTC\r\n"
+        "From: w9999999900000000@rc24.xyz\r\n"
+        "To: allusers@rc24.xyz\r\n"
+        "Subject: \r\n"
+        "MIME-Version: 1.0\r\n"
+        "X-Wii-AppID: 3-48415041-3031\r\n"
+        "X-Wii-Tag: 00000001\r\n"
+        "X-Wii-Cmd: 00080001\r\n"
+        "Content-Type: multipart/mixed; boundary=\"----=_B\"\r\n"
+        "Content-Transfer-Encoding: base64\r\n"
+        "\r\n"
+        "------=_B\r\n"
+        "Content-Type: application/octet-stream;\r\n name=a.bin\r\n"
+        "Content-Transfer-Encoding: base64\r\n"
+        "\r\n"
+        "QUJD\r\n"
+        "\r\n"
+        "------=_B\r\n"
+        "Content-Type: application/octet-stream;\r\n name=b.tpl\r\n"
+        "Content-Transfer-Encoding: base64\r\n"
+        "\r\n"
+        "QUJDRA==\r\n"
+        "\r\n"
+        "------=_B--\r\n";
+    wc24::MailListEntry e;
+    std::string         problem;
+    Check(mail::BuildEntry(text, true, e, problem), "a channel message is accepted");
+    Check(e.flag == 0x0021122d, "channel mail flags");
+    Check(e.app_id == 0x48415041 && e.app_group == 0x3031, "app id and group");
+    Check(e.wii_cmd == 0x00080001 && e.tag == 1, "command and tag");
+    Check(e.from_friend_code == 9999999900000000ULL, "Nintendo's sender number");
+    Check(text.compare(e.packed_to & 0xFFFFF, e.packed_to >> 20, "allusers@rc24.xyz") == 0,
+          "packed To points at its value");
+    Check(text.compare(e.message_offset, 4, "QUJD") == 0 && e.message_length == 3,
+          "the first part is the body");
+    // Filing the first part as an attachment too left the vWii Menu on a black
+    // screen, so the first part is only ever the body.
+    Check(e.number_of_multipart_entries == 1 && e.multipart_content_types[0] == 0x30000 &&
+              e.multipart_sizes[0] == 4 &&
+              text.compare(e.multipart_entries[0].offset, 8, "QUJDRA==") == 0,
+          "the second part is the first attachment");
+    Check(e.always_0x80000000 == 0x80000000, "fixed field");
+
+    // Plain mail for the message board.
+    const std::string plain =
+        "From: w1234567890123456@rc24.xyz\r\n"
+        "To: w0000000000000001@rc24.xyz\r\n"
+        "Subject: Hi\r\n"
+        "Content-Type: text/plain; charset=us-ascii\r\n"
+        "\r\n"
+        "Hello\r\n";
+    Check(mail::BuildEntry(plain, false, e, problem), "plain mail is accepted");
+    Check(e.flag == 0x00200222 && e.app_id == 0 && e.wii_cmd == 0x44001,
+          "plain mail goes to the message board");
+    Check(plain.compare(e.packed_charset & 0xFFFFF, e.packed_charset >> 20, "us-ascii") == 0,
+          "packed charset");
+
+    Check(!mail::BuildEntry("From: x\r\n\r\n", false, e, problem), "a message without To is refused");
+    for (size_t n = 0; n < text.size(); n++) mail::BuildEntry(text.substr(0, n), true, e, problem);
+    Check(true, "every truncated message is handled");
+}
+
+static void TestContestBanner() {
+    const std::string start =
+        "--bundle\r\nContent-Type: text/plain\r\n\r\npreamble\r\n"
+        "--bundle\r\nContent-Type: message/rfc822\r\n\r\n"
+        "X-Wii-AppID: 3-48415041-3031\r\nX-Wii-Cmd: 00080001\r\n"
+        "Content-Type: multipart/mixed; boundary=\"contest\"\r\n\r\n"
+        "--contest\r\n"
+        "Content-Disposition: attachment; filename=\"con_detail1.bin\"\r\n"
+        "Content-Transfer-Encoding: base64\r\n\r\n";
+    const std::string details =
+        "Q0QAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABDRACIAAAAAAAA\r\n"
+        "AAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\r\n"
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\r\n"
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const std::string image_start = "\r\n--contest\r\n"
+        "Content-Disposition: attachment; filename=\"thumbnail_1.tpl\"\r\n"
+        "Content-Transfer-Encoding: base64\r\n\r\n";
+    const std::string end = "\r\n--contest--\r\n--bundle--\r\n";
+    const auto make_bundle = [&](const std::string &contest, const std::string &image) {
+        std::string text = start + contest;
+        if (!image.empty()) text += image_start + image;
+        text += end;
+        return std::vector<uint8_t>(text.begin(), text.end());
+    };
+    std::vector<uint8_t> storage;
+    const std::string image(0x4800 / 3 * 4, 'A');
+    Check(mail::BuildContestBanner(make_bundle(details, image), storage),
+          "the contest details and thumbnail are built into storage.bin");
+    const std::vector<uint8_t> header = {
+        0, 0, 0, 1, 0, 0, 0, 0xa8, 0xc8, 0x5d, 0x1c, 0x55,
+        0, 0, 0x48, 0, 0x1d, 0xce, 0xb8, 0x7a,
+    };
+    Check(storage.size() == 0x8000 && std::equal(header.begin(), header.end(), storage.begin()) &&
+              storage[0x20] == 'C' && storage[0x21] == 'D' && storage[0x220] == 0,
+          "the storage header contains big-endian sizes and CRCs at the expected offsets");
+    Check(!mail::BuildContestBanner(make_bundle(details, image.substr(4)), storage),
+          "a short contest thumbnail is refused");
+    Check(!mail::BuildContestBanner(make_bundle(details, image + "AAAA"), storage),
+          "an oversized contest thumbnail is refused");
+    Check(!mail::BuildContestBanner(make_bundle(details, "?" + image.substr(1)), storage),
+          "invalid base64 cannot produce a banner");
+    Check(!mail::BuildContestBanner(make_bundle(details, ""), storage),
+          "an advertised thumbnail cannot be omitted");
+    std::string without_image = details;
+    without_image.replace(without_image.find("AAAAAg"), 6, "AAAAAA");
+    Check(mail::BuildContestBanner(make_bundle(without_image, ""), storage) &&
+              storage.size() == 0x8000 &&
+              std::all_of(storage.begin() + 12, storage.begin() + 20,
+                          [](uint8_t byte) { return byte == 0; }),
+          "a contest without a thumbnail has zero image size and CRC");
+}
 
 int main() {
     mail::Message msg;
@@ -157,6 +276,37 @@ int main() {
             Check(got == c.expect, std::string(c.expect) + "  (got " + got + ")");
         }
     }
+
+    std::printf("\n7. splitting a bundle of messages\n");
+    {
+        // The shape of a real download list bundle: filler, then one part per
+        // message, each with a multipart body and boundary of its own.
+        const std::string first =
+            "From: a\r\nContent-Type: multipart/mixed; boundary=\"----=_One\"\r\n\r\n"
+            "------=_One\r\nContent-Type: text/plain\r\n\r\nhi\r\n\r\n------=_One--\r\n";
+        const std::string second = "From: b\r\n\r\nbye\r\n";
+        const std::string part   = "\r\nContent-Type: text/plain\r\n\r\n";
+        const std::string bundle = "--Outer/1" + part + "This part is ignored.\r\n\r\n" +
+                                   "--Outer/1" + part + first + "\r\n" + "--Outer/1" + part +
+                                   second + "\r\n--Outer/1--\r\n";
+
+        std::string              preamble;
+        std::vector<std::string> messages;
+        Check(mail::SplitBundle(bundle, preamble, messages), "bundle accepted");
+        Check(preamble.find("ignored") != std::string::npos, "filler is kept apart");
+        Check(messages.size() == 2, "two messages found");
+        Check(messages.size() == 2 && messages[0] == first && messages[1] == second,
+              "messages come out unchanged");
+        Check(!mail::SplitBundle("<html>404</html>", preamble, messages) && messages.empty(),
+              "something else is refused");
+        for (size_t n = 0; n < bundle.size(); n++) {
+            mail::SplitBundle(bundle.substr(0, n), preamble, messages);
+        }
+        Check(true, "every truncation handled cleanly");
+    }
+
+    TestChannelEntry();
+    TestContestBanner();
 
     std::printf("\n%s (%d failure%s)\n", g_failures == 0 ? "ALL CHECKS PASSED" : "FAILURES",
                 g_failures, g_failures == 1 ? "" : "s");

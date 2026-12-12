@@ -4,7 +4,7 @@
 // chain a WiiLink hostname actually returns. Builds with a normal host
 // compiler:
 //
-//   g++ -std=gnu++20 -I source -o /tmp/dns_test tools/dns_test.cpp source/dns.cpp
+//   g++ -std=gnu++20 -I aroma/source -o /tmp/dns_test tools/dns_test.cpp aroma/source/dns.cpp
 #include <cstdio>
 #include <cstring>
 #include <string>

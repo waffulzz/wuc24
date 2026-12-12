@@ -47,6 +47,10 @@ void ClearStop() {
     s_reason = "";
 }
 
+void ForgetCriticalSections() {
+    s_critical = 0;
+}
+
 bool StopRequested() {
     return s_stop != 0;
 }

@@ -17,6 +17,10 @@
 
 #include <coreinit/filesystem_fsa.h>
 
+// Read the stock Wii U Eco settings from SLC in Cafe OS.
+// Returns the bytes read, or zero if the file could not be read in full.
+size_t ReadCafeEcoSettings(void *buffer, uint32_t capacity);
+
 class VwiiNand {
 public:
     VwiiNand();

@@ -33,7 +33,12 @@ void SetDnsServer(const char *ipv4);
 // Minimal HTTP/1.1 GET of `url` (must start with "http://"; "https://"
 // returns false immediately). On success, `out_body` holds the raw response
 // body and `out_status` the HTTP status code (e.g. 200).
-bool HttpGet(const std::string &url, std::vector<uint8_t> &out_body, int &out_status);
+//
+// With `since`, a Last-Modified date from an earlier response, the server
+// answers 304 and no body if the file has not changed. `out_headers` gets the
+// response headers.
+bool HttpGet(const std::string &url, std::vector<uint8_t> &out_body, int &out_status,
+             const std::string &since = {}, std::string *out_headers = nullptr);
 
 // HTTP/1.1 POST of an application/x-www-form-urlencoded body, which is how the
 // WC24 mail CGI endpoints are addressed. The form is never logged: it carries

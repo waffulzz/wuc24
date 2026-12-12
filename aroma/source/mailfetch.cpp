@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "log.h"
+#include "mail.h"
 #include "net.h"
 
 namespace mailfetch {
@@ -140,56 +141,18 @@ bool Receive(const msgcfg::Config &cfg, std::vector<std::string> &out_messages) 
 
     const std::string text(body.begin(), body.end());
 
-    // The reply is multipart. Its first line is the boundary delimiter, the
-    // first part is filler plus the CGI status, and every part after that is
-    // one message.
-    size_t first_eol = text.find("\r\n");
-    if (first_eol == std::string::npos || text.compare(0, 2, "--") != 0) {
+    std::string status_part;
+    if (!mail::SplitBundle(text, status_part, out_messages)) {
         LOG("mailfetch: response is not the expected multipart form");
         return false;
     }
-    const std::string delim = text.substr(0, first_eol);
 
-    std::vector<std::string> parts;
-    size_t                   pos = 0;
-    while (pos < text.size()) {
-        const size_t start = text.find(delim, pos);
-        if (start == std::string::npos) break;
-        const size_t after = start + delim.size();
-        if (text.compare(after, 2, "--") == 0) break;  // closing delimiter
-
-        const size_t next = text.find(delim, after);
-        const size_t end  = (next == std::string::npos) ? text.size() : next;
-        parts.push_back(text.substr(after, end - after));
-        pos = end;
-    }
-
-    if (parts.empty()) {
-        LOG("mailfetch: no parts in the response");
-        return false;
-    }
-
-    // Part 0 carries the CGI status.
-    const CgiResponse cgi = ParseCgi(parts[0]);
+    const CgiResponse cgi = ParseCgi(status_part);
     LOG("mailfetch: cd=%d (%s) mailnum=%s mailsize=%s", cgi.code, cgi.message.c_str(),
         cgi.Get("mailnum").c_str(), cgi.Get("mailsize").c_str());
-    if (cgi.code != 100) return false;
-
-    // Each later part is one message, behind its own little header block.
-    for (size_t i = 1; i < parts.size(); i++) {
-        const size_t blank = parts[i].find("\r\n\r\n");
-        if (blank == std::string::npos) continue;
-
-        std::string message = parts[i].substr(blank + 4);
-        // Trim the CRLF that belongs to the following delimiter.
-        while (message.size() >= 2 && message.compare(message.size() - 2, 2, "\r\n") == 0 &&
-               message.size() > 2 && message[message.size() - 3] == '\n') {
-            message.resize(message.size() - 2);
-        }
-        if (message.empty()) continue;
-
-        LOG("mailfetch: message %zu is %zu bytes", out_messages.size() + 1, message.size());
-        out_messages.push_back(std::move(message));
+    if (cgi.code != 100) {
+        out_messages.clear();
+        return false;
     }
 
     LOG("mailfetch: %zu message(s) downloaded", out_messages.size());

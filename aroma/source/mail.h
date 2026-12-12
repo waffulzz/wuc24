@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "wc24.h"
+
 class VwiiNand;
 
 namespace mail {
@@ -51,7 +53,30 @@ std::string BuildMessage(const Message &msg, uint32_t id, uint64_t friend_code,
 // whatever the server actually sent.
 bool AnalyseMessage(const std::string &text, FieldSpans &spans);
 
-// Stores an already-formed message in the inbox and indexes it.
+// Splits a multipart bundle, as sent by the mail server and by download list
+// entries that deliver mail. The first line is the delimiter. The first part is
+// filler, or the mail server's status, and goes to `preamble`. Each later part
+// holds one message behind a small header block of its own.
+bool SplitBundle(const std::string &text, std::string &preamble,
+                 std::vector<std::string> &messages);
+
+// Build Check Mii Out's storage.bin from the decoded contest download.
+bool BuildContestBanner(const std::vector<uint8_t> &bundle, std::vector<uint8_t> &storage);
+
+// Works out the receive index entry for a message in its stored form, as the
+// console's WiiConnect24 service does, apart from its id. `from_download` is for
+// mail that came through a download task rather than the mail server. Returns
+// false, with the reason in `problem`, for a message the console would refuse.
+bool BuildEntry(const std::string &text, bool from_download, wc24::MailListEntry &entry,
+                std::string &problem);
+
+// Stores already-formed messages in the inbox and indexes them, with one write
+// of each inbox file. Returns how many were delivered. Messages that cannot be
+// indexed are skipped and logged.
+size_t DeliverAll(VwiiNand &nand, const std::vector<std::string> &texts, bool from_download,
+                  bool commit);
+
+// One message from the mail server.
 bool DeliverRaw(VwiiNand &nand, const std::string &text, bool commit);
 
 // A message sitting in the outbox waiting to go out.

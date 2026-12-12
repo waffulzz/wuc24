@@ -40,6 +40,10 @@ private:
     bool     m_finished = false;
 };
 
+// Takes down a Progress whose owner cannot. Called as the application ends with
+// the job still stuck, or its toast would stay on screen until a reboot.
+void DismissProgress();
+
 void Info(const std::string &text);
 void Error(const std::string &text);
 

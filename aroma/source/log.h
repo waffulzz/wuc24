@@ -11,7 +11,9 @@
 
 // Mounts the SD card and opens (truncates) <sd root>/wuc24.log for this
 // session. Safe to call even if it fails — LOG() degrades to OSReport-only.
-void LogInit();
+// `new_session` rotates the old logs and starts an empty one; otherwise the
+// current log is appended to.
+void LogInit(bool new_session = true);
 
 // Unmounts the SD card. Call once from plugin deinit.
 void LogDeinit();

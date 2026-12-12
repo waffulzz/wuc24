@@ -19,10 +19,10 @@ WUMS_ROOT := $(DEVKITPRO)/wums
 # INCLUDES : dirs with headers
 #-------------------------------------------------------------------------------
 TARGET   := wuc24
-BUILD    := build
-SOURCES  := source third_party/fatfs
+BUILD    := build-aroma
+SOURCES  := aroma/source standby/shared third_party/fatfs
 DATA     := data
-INCLUDES := source third_party/fatfs
+INCLUDES := aroma/source standby/shared third_party/fatfs
 
 #-------------------------------------------------------------------------------
 # version

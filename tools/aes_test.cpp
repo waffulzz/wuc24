@@ -5,8 +5,8 @@
 // official known-answer vectors from FIPS-197 (block encryption) and NIST
 // SP 800-38A (OFB mode).
 //
-//   g++ -std=gnu++20 -fsanitize=address,undefined -I source -o /tmp/aes_test \
-//       tools/aes_test.cpp source/aes.cpp && /tmp/aes_test
+//   g++ -std=gnu++20 -fsanitize=address,undefined -I aroma/source -o /tmp/aes_test \
+//       tools/aes_test.cpp aroma/source/aes.cpp && /tmp/aes_test
 #include <cstdio>
 #include <cstring>
 #include <string>

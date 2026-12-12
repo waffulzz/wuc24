@@ -4,8 +4,8 @@
 // data captured from a console, so the container format can be validated and
 // iterated on without a build/flash/reboot cycle. See tools/README.md.
 //
-//   g++ -std=gnu++20 -I source -I third_party/fatfs -o /tmp/vff_test \
-//       tools/vff_test.cpp source/vff.cpp third_party/fatfs/ff.c \
+//   g++ -std=gnu++20 -I aroma/source -I third_party/fatfs -o /tmp/vff_test \
+//       tools/vff_test.cpp aroma/source/vff.cpp third_party/fatfs/ff.c \
 //       third_party/fatfs/ffsystem.c third_party/fatfs/ffunicode.c
 //   /tmp/vff_test wuc24_forecast_vff_raw.bin wuc24_forecast_raw.bin
 #include <cctype>

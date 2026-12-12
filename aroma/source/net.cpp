@@ -1,12 +1,14 @@
 #include "net.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <poll.h>
 #include <coreinit/thread.h>
 #include <coreinit/time.h>
 #include <sys/socket.h>
@@ -15,6 +17,7 @@
 #include <nsysnet/_socket.h>  // socket_lib_init/finish
 
 #include "dns.h"
+#include "guard.h"
 #include "log.h"
 
 namespace net {
@@ -148,11 +151,52 @@ bool ParseHttpUrl(const std::string &url, std::string &host, uint16_t &port, std
     return !host.empty();
 }
 
+// Every wait below is cut into short slices so a stop request is noticed. The
+// title's exit hook waits a few seconds for the job and then the process is torn
+// down regardless. A thread still inside a blocking socket call at that point
+// takes the whole console down with it.
+constexpr int kSliceMs       = 100;
+constexpr int kConnectWaitMs = 10000;
+constexpr int kIdleWaitMs    = 15000;
+
+// How long a request that already reached the server may keep reading after a
+// stop. Must stay below the timeout the exit hooks pass to autorun::Stop().
+constexpr int kStopGraceMs = 3000;
+
+// Waits until the socket is ready for `events`. `grace_ms` is how much longer to
+// carry on once a stop has been requested, and is used up across calls.
+bool WaitFor(int fd, short events, int timeout_ms, int &grace_ms) {
+    for (int waited = 0; waited < timeout_ms; waited += kSliceMs) {
+        if (guard::StopRequested()) {
+            if (grace_ms <= 0) return false;
+            grace_ms -= kSliceMs;
+        }
+        struct pollfd pfd {};
+        pfd.fd       = fd;
+        pfd.events   = events;
+        const int ready = poll(&pfd, 1, kSliceMs);
+        if (ready < 0) return false;
+        // Errors count as ready: the call that follows reports them.
+        if (ready > 0) return true;
+    }
+    return false;
+}
+
+bool WouldBlock() {
+    return errno == EWOULDBLOCK || errno == EAGAIN;
+}
+
 // Sends the whole buffer, looping over partial send()s.
 bool SendAll(int fd, const std::string &data) {
-    size_t sent = 0;
+    size_t sent     = 0;
+    int    grace_ms = 0;
     while (sent < data.size()) {
+        if (!WaitFor(fd, POLLOUT, kIdleWaitMs, grace_ms)) return false;
         const int n = send(fd, data.data() + sent, data.size() - sent, 0);
+        if (n < 0 && WouldBlock()) {
+            OSSleepTicks(OSMillisecondsToTicks(10));
+            continue;
+        }
         if (n <= 0) return false;
         sent += static_cast<size_t>(n);
     }
@@ -247,6 +291,8 @@ namespace {
 // hostnames) but never lets a DNS problem be fatal: it falls back to the
 // console's own resolver, which handles the WiiLink-native domains fine.
 int ConnectTo(const std::string &host, uint16_t port) {
+    if (guard::StopRequested()) return -1;
+
     struct sockaddr_in target {};
     target.sin_family = AF_INET;
     target.sin_port   = htons(port);
@@ -278,8 +324,26 @@ int ConnectTo(const std::string &host, uint16_t port) {
         LOG("http: socket() failed (%d)", fd);
         return -1;
     }
-    if (connect(fd, reinterpret_cast<struct sockaddr *>(&target), sizeof(target)) != 0) {
-        LOG("http: connect() to %s:%u failed", ip_str, port);
+    int nonblock = 1;
+    if (setsockopt(fd, SOL_SOCKET, SO_NONBLOCK, &nonblock, sizeof(nonblock)) != 0) {
+        LOG("http: could not make the socket non-blocking");
+        close(fd);
+        return -1;
+    }
+
+    bool connected =
+        connect(fd, reinterpret_cast<struct sockaddr *>(&target), sizeof(target)) == 0;
+    if (!connected && (errno == EINPROGRESS || WouldBlock())) {
+        int grace_ms = 0;
+        if (WaitFor(fd, POLLOUT, kConnectWaitMs, grace_ms)) {
+            int       error = 0;
+            socklen_t size  = sizeof(error);
+            connected = getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && error == 0;
+        }
+    }
+    if (!connected) {
+        LOG("http: connect() to %s:%u %s", ip_str, port,
+            guard::StopRequested() ? "abandoned, stopping" : "failed");
         close(fd);
         return -1;
     }
@@ -289,11 +353,25 @@ int ConnectTo(const std::string &host, uint16_t port) {
 // Reads until the peer closes (we always ask for "Connection: close", so there
 // is no need to understand Content-Length or chunked framing), then splits the
 // headers off.
-bool ReadResponse(int fd, std::vector<uint8_t> &out_body, int &out_status) {
+//
+// A download can simply be dropped and fetched again, so it passes no grace. A
+// POST may already have made the server act (handing over mail, for one), so it
+// gets a moment to finish.
+bool ReadResponse(int fd, std::vector<uint8_t> &out_body, int &out_status, int grace_ms,
+                  std::string *out_headers = nullptr) {
     std::vector<uint8_t> raw;
     uint8_t              chunk[4096];
     for (;;) {
+        if (!WaitFor(fd, POLLIN, kIdleWaitMs, grace_ms)) {
+            LOG("http: gave up reading after %zu bytes (%s)", raw.size(),
+                guard::StopRequested() ? "stopping" : "timed out");
+            return false;
+        }
         const int n = recv(fd, chunk, sizeof(chunk), 0);
+        if (n < 0 && WouldBlock()) {
+            OSSleepTicks(OSMillisecondsToTicks(10));
+            continue;
+        }
         if (n < 0) {
             LOG("http: recv() failed after %zu bytes", raw.size());
             return false;
@@ -314,13 +392,15 @@ bool ReadResponse(int fd, std::vector<uint8_t> &out_body, int &out_status) {
     if (eol != std::string::npos) status_line.resize(eol);
     out_status = ParseStatusCode(status_line);
 
+    if (out_headers) out_headers->assign(raw.begin(), raw.begin() + header_end);
     out_body.assign(raw.begin() + header_end, raw.end());
     return true;
 }
 
 }  // namespace
 
-bool HttpGet(const std::string &url, std::vector<uint8_t> &out_body, int &out_status) {
+bool HttpGet(const std::string &url, std::vector<uint8_t> &out_body, int &out_status,
+             const std::string &since, std::string *out_headers) {
     out_body.clear();
     out_status = 0;
 
@@ -345,9 +425,11 @@ bool HttpGet(const std::string &url, std::vector<uint8_t> &out_body, int &out_st
                   "Host: %s\r\n"
                   "User-Agent: wuc24/0.1\r\n"
                   "Accept: */*\r\n"
+                  "%s%s%s"
                   "Connection: close\r\n"
                   "\r\n",
-                  path.c_str(), host.c_str());
+                  path.c_str(), host.c_str(), since.empty() ? "" : "If-Modified-Since: ",
+                  since.c_str(), since.empty() ? "" : "\r\n");
 
     if (!SendAll(fd, req)) {
         LOG("HttpGet: send() failed");
@@ -355,7 +437,7 @@ bool HttpGet(const std::string &url, std::vector<uint8_t> &out_body, int &out_st
         return false;
     }
 
-    const bool ok = ReadResponse(fd, out_body, out_status);
+    const bool ok = ReadResponse(fd, out_body, out_status, 0, out_headers);
     close(fd);
     if (ok) {
         LOG("HttpGet: %s -> status %d, %zu body bytes", url.c_str(), out_status,
@@ -403,7 +485,7 @@ bool HttpPostForm(const std::string &url, const std::string &form,
     }
     LOG("HttpPostForm: %s (%zu byte form)", url.c_str(), form.size());
 
-    const bool ok = ReadResponse(fd, out_body, out_status);
+    const bool ok = ReadResponse(fd, out_body, out_status, kStopGraceMs);
     close(fd);
     if (ok) LOG("HttpPostForm: status %d, %zu body bytes", out_status, out_body.size());
     return ok;
@@ -462,7 +544,7 @@ bool HttpPostMultipart(const std::string &url,
     LOG("HttpPostMultipart: %s (%zu parts, %zu byte body)", url.c_str(), parts.size(),
         body.size());
 
-    const bool ok = ReadResponse(fd, out_body, out_status);
+    const bool ok = ReadResponse(fd, out_body, out_status, kStopGraceMs);
     close(fd);
     if (ok) LOG("HttpPostMultipart: status %d, %zu body bytes", out_status, out_body.size());
     return ok;

@@ -25,14 +25,26 @@ OSThread *s_thread  = nullptr;
 void     *s_stack   = nullptr;
 Job       s_job     = nullptr;
 bool      s_running = false;
+bool      s_joinable = false;  // created and not yet joined
 
 int JobEntry(int /*argc*/, const char ** /*argv*/) {
     if (s_job) s_job();
+    LOG("autorun: job thread done");
     s_running = false;
     return 0;
 }
 
+// Frees the last job's thread. A finished thread stays on the system's thread
+// list until it is joined, so it must be joined first. Freeing it unjoined, then
+// creating the next job's thread (often in the same memory), corrupted that list:
+// after any second job in a session -- every Diagnostics action, since the boot
+// job ran first -- the Menu hung at shutdown and a vWii launch stayed black.
 void Cleanup() {
+    if (s_joinable && !s_running) {
+        int result = 0;
+        OSJoinThread(s_thread, &result);
+        s_joinable = false;
+    }
     std::free(s_thread);
     std::free(s_stack);
     s_thread = nullptr;
@@ -43,6 +55,14 @@ void Cleanup() {
 
 bool Running() {
     return s_running;
+}
+
+void ForgetDeadJob() {
+    if (s_running) LOG("autorun: the last job was cut off when its application ended");
+    s_running = false;
+    // Its thread went with the last application, so it is never joined from here.
+    s_joinable = false;
+    guard::ForgetCriticalSections();
 }
 
 bool Start(Job job) {
@@ -75,6 +95,7 @@ bool Start(Job job) {
         return false;
     }
 
+    s_joinable = true;
     OSSetThreadName(s_thread, "wuc24 background job");
     OSResumeThread(s_thread);
     return true;
@@ -105,6 +126,7 @@ bool Stop(const char *reason, int timeout_ms) {
 
     int result = 0;
     OSJoinThread(s_thread, &result);
+    s_joinable = false;
     Cleanup();
     return true;
 }
